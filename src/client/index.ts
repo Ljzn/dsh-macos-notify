@@ -24,6 +24,7 @@ import { SETTINGS_NAMESPACE, type NotifySettings } from '../settings.ts'
 import { NotificationsSection } from './NotificationsSection.tsx'
 import { NotificationsController, type PreviewSamples } from './notifications-controller.ts'
 import { LOCALE_NAMESPACE, en, zh } from './locales.ts'
+import { startClickToOpen } from './click-to-open.ts'
 
 export type { NotificationsSectionProps } from './NotificationsSection.tsx'
 export type {
@@ -74,6 +75,7 @@ export function apply(ctx: ClientContext): void {
     samples,
   )
   ctx.effect(() => () => { controller.dispose() }, 'macos-notify: page snapshot')
+  ctx.effect(() => startClickToOpen(ctx), 'macos-notify: clickable web banners')
 
   ctx.slots.inject('settings.section', () => ctx.slots.register({
     name: 'settings.section',

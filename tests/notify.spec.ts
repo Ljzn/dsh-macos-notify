@@ -9,6 +9,7 @@
  */
 
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -47,6 +48,22 @@ class RecordingSubprocess extends Service {
       terminate: () => {},
       waitForExit: () => Promise.resolve({ exitCode: 0, signal: null }),
     } as unknown as SubprocessHandle
+  }
+}
+
+/** A `ctx.webServer` stand-in that records the notification bridge route. */
+class RecordingWebServer extends Service {
+  static route: Parameters<Notify.WebRouteRegistrar['register']>[0] | undefined
+
+  constructor(ctx: Context) {
+    super(ctx, 'webServer')
+  }
+
+  register(route: Parameters<Notify.WebRouteRegistrar['register']>[0]): () => void {
+    RecordingWebServer.route = route
+    return () => {
+      if (RecordingWebServer.route === route) RecordingWebServer.route = undefined
+    }
   }
 }
 
@@ -166,6 +183,7 @@ function firePreview(ctx: Context, request: Partial<Notify.PreviewRequest>): voi
 
 beforeEach(() => {
   RecordingSubprocess.specs.length = 0
+  RecordingWebServer.route = undefined
   RecordingSettings.reset()
 })
 
@@ -550,6 +568,42 @@ describe('macos-notify preview requests', () => {
 
     firePreview(ctx, { op: 'completed', nonce: 8, sound: 'Glass', title: 'fresh', message: 'fresh' })
     expect(RecordingSubprocess.specs).toHaveLength(1)
+  })
+})
+
+describe('macos-notify clickable web banners', () => {
+  it('hands the emitting Session id to a waiting page instead of spawning osascript', async () => {
+    const ctx = await createContext({ sounds: { completed: 'none' } })
+    await ctx.plugin(RecordingWebServer)
+    await mountConfig(ctx, current)
+    const route = RecordingWebServer.route
+    expect(route?.path).toBe(Notify.NOTIFICATION_BRIDGE_PATH)
+    let seenResolve: () => void = () => {}
+    const seen = new Promise<void>((resolve) => { seenResolve = resolve })
+    const server = createServer((req, res) => {
+      seenResolve()
+      void route!.handler(req, res)
+    })
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+    try {
+      const pending = fetch(base + Notify.NOTIFICATION_BRIDGE_PATH)
+      await seen
+      const session = await createSession(ctx, 'click-target')
+      session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      const payload = await (await pending).json() as { event: Notify.WebNotice }
+      expect(payload.event).toMatchObject({
+        title: 'Task completed',
+        message: 'The agent finished its turn.',
+        sound: 'none',
+        sessionId: 'click-target',
+      })
+      expect(RecordingSubprocess.specs).toHaveLength(0)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => { server.close(error => error ? reject(error) : resolve()) })
+      await ctx.fiber.dispose()
+    }
   })
 })
 

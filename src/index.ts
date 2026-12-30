@@ -32,6 +32,7 @@ import {
   type ResolvedNotifySettings, type SoundKey, type SoundName, type SoundsSettings,
 } from './settings.ts'
 import { notificationScript, type Notice } from './script.ts'
+import { WebNotificationChannel, type WebNotice, type WebRouteRegistrar } from './web-notifications.ts'
 
 export {
   DEFAULT_MESSAGES, DEFAULT_SOUNDS, PLACEHOLDERS, SETTINGS_NAMESPACE, SOUND_KEYS,
@@ -43,6 +44,8 @@ export type {
 } from './settings.ts'
 export { asAppleScriptString, notificationScript } from './script.ts'
 export type { Notice } from './script.ts'
+export { NOTIFICATION_BRIDGE_PATH, WebNotificationChannel } from './web-notifications.ts'
+export type { WebNotice, WebRouteRegistrar } from './web-notifications.ts'
 
 /** Cordis plugin name used by loader diagnostics. */
 export const name = 'macos-notify'
@@ -139,10 +142,16 @@ function messageSchema(key: SoundKey) {
 
 /** `osascript` ships at a fixed absolute path on every macOS release. */
 const OSASCRIPT = '/usr/bin/osascript'
+/** The system alert-sound player, used when the page shows the banner itself. */
+const AFPLAY = '/usr/bin/afplay'
 /** Termination grace for a spawned banner; banners normally exit on their own. */
 const GRACE_MS = 5_000
 /** Cap on a banner field; long failure details must not fill the banner. */
 const MAX_MESSAGE_CHARS = 160
+/** Live page-notification channels, keyed by the plugin context that owns them. */
+const webChannels = new WeakMap<Context, WebNotificationChannel>()
+/** Process-wide banner ids used as browser notification tags. */
+let nextNoticeId = 0
 
 /**
  * Fill schema defaults and validate every configured sound and template.
@@ -282,14 +291,43 @@ function truncate(value: string): string {
 }
 
 /**
- * Spawn one `display notification` banner, fire-and-forget. The banner exits
- * on its own; a failed spawn or a non-zero exit is logged as a warning, never
- * surfaced to the caller or the model.
+ * Show one banner. When a DSH page is waiting through the Host bridge, the
+ * page shows a browser notification whose click opens the emitting Session;
+ * otherwise fall back to an AppleScript banner. A named sound is played by the
+ * Host when the page owns the banner; `default` is left to the browser banner
+ * and `none` stays silent. A failed spawn is logged and never surfaced to the
+ * caller or the model.
+ * @param ctx - the plugin context whose subprocess seam runs the banner.
+ * @param sound - sound the banner plays; `none` keeps it silent.
+ * @param notice - the banner content.
+ * @param sessionId - Session to open when the banner is clicked; absent for previews.
+ */
+export function notify(ctx: Context, sound: SoundName, notice: Notice, sessionId?: string): void {
+  const channel = webChannels.get(ctx)
+  if (channel !== undefined) {
+    const event: WebNotice = {
+      id: ++nextNoticeId,
+      title: notice.title,
+      message: notice.message,
+      sound,
+      ...(sessionId === undefined ? {} : { sessionId }),
+    }
+    if (channel.deliver(event)) {
+      playAlertSound(ctx, sound)
+      return
+    }
+  }
+  spawnBanner(ctx, sound, notice)
+}
+
+/**
+ * Spawn one `display notification` banner, fire-and-forget. Used when no DSH
+ * page is connected; clicking such a banner belongs to Script Editor.
  * @param ctx - the plugin context whose subprocess seam runs the banner.
  * @param sound - sound the banner plays; `none` keeps it silent.
  * @param notice - the banner content.
  */
-export function notify(ctx: Context, sound: SoundName, notice: Notice): void {
+function spawnBanner(ctx: Context, sound: SoundName, notice: Notice): void {
   const spec: SubprocessSpawnSpec = {
     argv: [OSASCRIPT, '-e', notificationScript(notice, sound)],
     cwd: process.cwd(),
@@ -303,6 +341,30 @@ export function notify(ctx: Context, sound: SoundName, notice: Notice): void {
     })
   } catch (error: unknown) {
     ctx.logger.warn(`macos-notify: could not start osascript: ${error}`)
+  }
+}
+
+/**
+ * Play the configured macOS alert sound for a page-delivered banner. `default`
+ * is the browser notification's own sound and is therefore skipped here.
+ * @param ctx - the plugin context whose subprocess seam plays the sound.
+ * @param sound - configured sound; `none` and `default` are no-ops here.
+ */
+function playAlertSound(ctx: Context, sound: SoundName): void {
+  if (sound === 'none' || sound === 'default') return
+  const spec: SubprocessSpawnSpec = {
+    argv: [AFPLAY, `/System/Library/Sounds/${sound}.aiff`],
+    cwd: process.cwd(),
+    stdio: { stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' },
+    graceMs: GRACE_MS,
+  }
+  try {
+    const handle = ctx.subprocess.spawn(spec)
+    void handle.done.catch((error: unknown) => {
+      ctx.logger.warn(`macos-notify: alert sound failed: ${error}`)
+    })
+  } catch (error: unknown) {
+    ctx.logger.warn(`macos-notify: could not play alert sound: ${error}`)
   }
 }
 
@@ -343,6 +405,18 @@ export function apply(ctx: Context, config: Config): void {
     )
   }
   resolveSettings(settingsOf(config))
+  ctx.inject(['webServer'], (webCtx) => {
+    const server = (webCtx as unknown as { webServer: WebRouteRegistrar }).webServer
+    webCtx.effect(() => {
+      const channel = new WebNotificationChannel()
+      webChannels.set(ctx, channel)
+      const unregister = channel.register(server)
+      return () => {
+        unregister()
+        if (webChannels.get(ctx) === channel) webChannels.delete(ctx)
+      }
+    }, 'macos-notify: clickable web notifications')
+  })
 
   ctx.on('session/event', (session: Session, event: SessionEvent) => {
     if (event.type !== 'turn/end') return
@@ -351,13 +425,13 @@ export function apply(ctx: Context, config: Config): void {
     if (settings.topLevelOnly && isDelegated(session)) return
     const key = soundKeyOf(event.data.reason)
     const values = turnEndValues(event.data.reason, event.data.turn)
-    notify(ctx, settings.sounds[key], renderNotice(settings.messages[key], values))
+    notify(ctx, settings.sounds[key], renderNotice(settings.messages[key], values), session.id)
   })
 
   ctx.on('approval/request', (req: ApprovalRequestEvent, next) => {
     const settings = resolveSettings(settingsOf(config))
     if (settings.notifyOnApproval && !(settings.topLevelOnly && isDelegated(req.agent.session))) {
-      notify(ctx, settings.sounds.approval, renderNotice(settings.messages.approval, approvalValues(req)))
+      notify(ctx, settings.sounds.approval, renderNotice(settings.messages.approval, approvalValues(req)), req.agent.session.id)
     }
     return next()
   })

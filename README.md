@@ -158,6 +158,14 @@ DSH 0.2.1 取消了独立的设置文档：设置页现在直接编辑 profile �
 
 本插件的配置项拥有自己的页面，因此 Host 会关闭自动生成的配置页（`settings.configure({ auto: false })`），它不会在 **设置 → 插件** 里再出现一张重复的卡片。
 
+### 点击通知回到会话
+
+当 DSH 页面（桌面版或浏览器）与 Host 保持连接时，横幅由页面通过浏览器 Notification API 显示，归属为 DeepSeek Harness 而不是脚本编辑器。点击横幅会调用 DSH 自己的会话导航，直接切回发出该通知的会话——轮次结束和权限请求都携带来源会话；**测试** 按钮没有来源会话，点击只会唤起 DSH。如果浏览器尚未授权通知，页面会请求权限；在 DSH 桌面版中该权限已由应用授予。
+
+每条通知彼此独立、不共享 `tag`，Host 会在页面两次轮询之间短暂排队连续的通知，因此多条通知可以同时留在通知中心，不会被后一条覆盖。通知还会请求 `requireInteraction`，在支持该选项的系统上保持显示，直到用户点击或关闭。macOS 上横幅的停留时间最终由系统通知设置控制：如果希望横幅一直停留在屏幕上直到手动关闭，请在 **系统设置 → 通知 → DeepSeek Harness** 中把提醒样式从「横幅」改为「提醒」。
+
+此时提示音的选择逻辑不变：具体的系统提示音由 Host 通过 `afplay` 播放，`default` 由系统横幅播放，`none` 保持静音。如果当前没有任何 DSH 页面连接（例如只运行 Headless Host），插件会回退到原来的 `osascript display notification`；在那种情况下，点击横幅仍然可能打开 Script Editor。
+
 ## 组合配置（`cordis.yml`）
 
 每个字段都可省略；设置页写入的 profile 覆盖层优先级高于它。
@@ -230,7 +238,7 @@ pnpm run check     # typecheck + test + smoke
 
 ## 设计说明
 
-- **横幅走受管子进程 seam。** 每条横幅都是一次 `ctx.subprocess.spawn`，执行 `/usr/bin/osascript -e 'display notification …'`；卸载时会终止仍在运行的横幅，通知也永远不会阻塞触发它的事件。启动失败或非零退出只写入警告日志，不会到达模型。
+- **优先由页面显示可点击横幅，子进程做兜底。** 有 DSH 页面连接时，Host 通过同源长轮询接口把横幅交给页面，页面用浏览器 Notification API 显示，并从点击事件调用 `uiWorkspace.openSession(sessionId)` 打开来源会话；此时命名提示音由 Host 用受管 `ctx.subprocess` 执行 `/usr/bin/afplay` 播放。没有页面等待时，横幅回退到 `ctx.subprocess.spawn` 执行 `/usr/bin/osascript -e 'display notification …'`。卸载时会释放等待中的请求并终止仍在运行的子进程，通知永远不会阻塞触发它的事件；启动失败或非零退出只写入警告日志，不会到达模型。
 - **AppleScript 字面量，而非 shell。** 标题与消息按 AppleScript 字符串字面量转义（JSON 的 `\"`/`\\` 子集，控制字符替换为空格），并作为单个 `-e` 参数传入，任何消息内容都不会被 shell 解释。
 - **只观察，不裁决。** `session/event` 监听器只读取 `turn/end` 的原因；`approval/request` waterfall 监听器总是用 `next()` 委托，因此永远不会替人做审批决定。`'never'` 审批策略会在进入应答链之前短路，确定性拒绝不会产生横幅。
 - **实时事件，而非回放。** `session/event` 只广播实时追加，因此重载或恢复会话不会引发横幅风暴。

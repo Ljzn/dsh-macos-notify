@@ -157,6 +157,14 @@ The preview request rides a transient `preview` field in this plugin's own confi
 
 Because this plugin's configuration owns a page, the Host turns the automatic schema page off (`settings.configure({ auto: false })`), so it contributes no duplicate card under **Settings → Plugins**.
 
+### Click a notification to return to its Session
+
+When a DSH page (Desktop or browser) is connected to the Host, the page shows the banner through the browser Notification API, so the banner belongs to DeepSeek Harness rather than Script Editor. Clicking it calls DSH's own Session navigation and opens the Session that produced the notification — both turn-end and approval banners carry their source Session; the **Test** button has no source Session, so its click only brings DSH forward. If a browser has not granted notification permission, the page requests it; DSH Desktop grants it automatically.
+
+Each notification is independent and carries no shared `tag`; the Host briefly queues consecutive notifications while the page moves between long-polls, so several notifications can remain in Notification Center at once instead of replacing one another. The page also requests `requireInteraction`, which keeps a notification visible until the user acts on it on systems that support the option. On macOS the banner duration is ultimately controlled by system notification settings: to keep banners on screen until dismissed, change the alert style for **DeepSeek Harness** from Banners to Alerts in **System Settings → Notifications**.
+
+Sound choices are unchanged: the Host plays a named macOS alert sound through `afplay`, `default` is played by the system banner, and `none` stays silent. If no DSH page is connected (for example, a Headless Host), the plugin falls back to the original `osascript display notification`; clicking such a fallback banner may still open Script Editor.
+
 ## Composition entry (`cordis.yml`)
 
 Every field is optional; the profile override written by the settings page resolves above it.
@@ -229,7 +237,7 @@ Work through this list; each step rules out one of the ways the two halves fail 
 
 ## Design notes
 
-- **Banners ride the managed subprocess seam.** Each banner is one `ctx.subprocess.spawn` of `/usr/bin/osascript -e 'display notification …'`; teardown terminates banners still running, and the notification never blocks the event that triggered it. A failed spawn or a non-zero exit is logged as a warning and never reaches the model.
+- **The page shows clickable banners first; subprocesses are the fallback.** When a DSH page is connected, the Host hands each banner over a same-origin long-poll endpoint, the page shows it with the browser Notification API, and the click handler calls `uiWorkspace.openSession(sessionId)` to open the source Session; named alert sounds are played by the Host through the managed `ctx.subprocess` running `/usr/bin/afplay`. Without a waiting page, the banner falls back to `ctx.subprocess.spawn` running `/usr/bin/osascript -e 'display notification …'`. Teardown releases waiting requests and terminates subprocesses still running, and notifications never block the event that triggered them; a failed spawn or non-zero exit is logged as a warning and never reaches the model.
 - **AppleScript literals, not shell.** Title and message are escaped as AppleScript string literals (JSON's `\"`/`\\` subset; control characters become spaces) and passed as a single `-e` argument, so no message content is ever shell-interpreted.
 - **Observe, never decide.** The `session/event` listener only reads the `turn/end` reason, and the `approval/request` waterfall listener always delegates with `next()`, so it can never claim an approval decision. The `'never'` approval policy short-circuits before the answerer chain, so deterministic rejections produce no banner.
 - **Live events, not replay.** `session/event` broadcasts live appends only, so reloading or resuming a session never replays a banner storm.
