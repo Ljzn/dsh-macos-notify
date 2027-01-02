@@ -14,6 +14,8 @@ export interface WebNotice {
   readonly title: string
   readonly message: string
   readonly sound: string
+  /** Stable replacement key for this Session and notification type. */
+  readonly key: string
   readonly sessionId?: string
 }
 
@@ -40,6 +42,23 @@ interface SessionOpening {
   openSession(sessionId: string): void
 }
 
+/** Read-only observable exposed by DSH's current Session binding source. */
+interface CurrentSessionSource {
+  getSnapshot(): { readonly key?: string | undefined }
+  subscribe(listener: () => void): () => void
+}
+
+/** Narrow access to the Session UI service that tracks the active Session. */
+interface ActiveSessionSource {
+  readonly adapter: { readonly current: CurrentSessionSource }
+}
+
+/** One displayed browser notification, grouped by its replacement key. */
+interface LiveNotification {
+  readonly notification: NotificationInstance
+  readonly sessionId?: string | undefined
+}
+
 /**
  * Present one banner through the browser Notification API. The click handler
  * opens the emitting Session and focuses the page; previews have no Session
@@ -64,6 +83,8 @@ export function presentWebNotice(
       silent: notice.sound !== 'default',
       // Keep the banner until the user dismisses or clicks it where supported.
       requireInteraction: true,
+      // Browser replacement key: same Session + type replaces the old banner.
+      tag: notice.key,
     })
   } catch {
     return undefined
@@ -105,8 +126,41 @@ export function startClickToOpen(ctx: ClientContext): () => void {
   let starting = false
   let active: AbortController | undefined
   let retryOnGesture = false
-  // Keep displayed notifications reachable: a collected wrapper loses its click handler.
-  const live = new Set<NotificationInstance>()
+  // Keep displayed notifications reachable and replace an older banner with the same key.
+  const live = new Map<string, LiveNotification>()
+
+  /** Close every notification belonging to one Session; other Sessions remain. */
+  const closeSession = (sessionId: string | undefined): void => {
+    if (sessionId === undefined) return
+    for (const [key, entry] of [...live]) {
+      if (entry.sessionId !== sessionId) continue
+      live.delete(key)
+      entry.notification.close()
+    }
+  }
+
+  const uiSession = ctx.get('uiSession') as ActiveSessionSource | undefined
+  const current = uiSession?.adapter.current
+  const readActiveSession = (): string | undefined => {
+    const key = current?.getSnapshot().key
+    return typeof key === 'string' ? key : undefined
+  }
+  let activeSessionId = readActiveSession()
+  const onSessionChange = (): void => {
+    const next = readActiveSession()
+    if (next === activeSessionId) return
+    activeSessionId = next
+    closeSession(activeSessionId)
+  }
+  const onFocus = (): void => {
+    closeSession(activeSessionId)
+  }
+  const onVisibilityChange = (): void => {
+    if (document.visibilityState === 'visible') onFocus()
+  }
+  const unsubscribeSession = current?.subscribe(onSessionChange)
+  window.addEventListener('focus', onFocus)
+  document.addEventListener('visibilitychange', onVisibilityChange)
 
   const onGesture = (): void => {
     if (retryOnGesture) void connect()
@@ -128,18 +182,32 @@ export function startClickToOpen(ctx: ClientContext): () => void {
         if (stopped) return
         const notice = payload.event
         if (notice !== undefined && notice !== null) {
+          const previous = live.get(notice.key)
+          if (previous !== undefined) {
+            live.delete(notice.key)
+            previous.notification.close()
+          }
           const created = presentWebNotice(
             api,
             notice,
             (sessionId) => {
               const ui = ctx.get('uiWorkspace') as SessionOpening | undefined
-              ui?.openSession(sessionId)
+              try {
+                ui?.openSession(sessionId)
+              } finally {
+                closeSession(sessionId)
+              }
             },
             () => { window.focus() },
           )
           if (created !== undefined) {
-            live.add(created)
-            created.onclose = () => { live.delete(created) }
+            live.set(notice.key, {
+              notification: created,
+              ...(notice.sessionId === undefined ? {} : { sessionId: notice.sessionId }),
+            })
+            created.onclose = () => {
+              if (live.get(notice.key)?.notification === created) live.delete(notice.key)
+            }
           }
         }
       } catch {
@@ -188,6 +256,9 @@ export function startClickToOpen(ctx: ClientContext): () => void {
 
   return () => {
     stopped = true
+    unsubscribeSession?.()
+    window.removeEventListener('focus', onFocus)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
     window.removeEventListener('pointerdown', onGesture, true)
     active?.abort()
   }

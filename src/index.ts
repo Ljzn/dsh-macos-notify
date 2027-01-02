@@ -76,6 +76,14 @@ export interface Config {
   preview: Volatile<PreviewRequest>
 }
 
+/** Replacement key and click target for one page-delivered notification. */
+export interface NotifyTarget {
+  /** Stable key; a later banner with the same key replaces the previous one. */
+  readonly key: string
+  /** Session to open when the banner is clicked; absent for settings previews. */
+  readonly sessionId?: string
+}
+
 /**
  * Form value that means "no preview is pending". Every field is defaulted so
  * clearing the request resolves back to this value without the page writing
@@ -300,17 +308,19 @@ function truncate(value: string): string {
  * @param ctx - the plugin context whose subprocess seam runs the banner.
  * @param sound - sound the banner plays; `none` keeps it silent.
  * @param notice - the banner content.
- * @param sessionId - Session to open when the banner is clicked; absent for previews.
+ * @param target - replacement key and Session click target; absent for generic banners.
  */
-export function notify(ctx: Context, sound: SoundName, notice: Notice, sessionId?: string): void {
+export function notify(ctx: Context, sound: SoundName, notice: Notice, target?: NotifyTarget): void {
   const channel = webChannels.get(ctx)
   if (channel !== undefined) {
+    const id = ++nextNoticeId
     const event: WebNotice = {
-      id: ++nextNoticeId,
+      id,
       title: notice.title,
       message: notice.message,
       sound,
-      ...(sessionId === undefined ? {} : { sessionId }),
+      key: target?.key ?? `notice:${id}`,
+      ...(target?.sessionId === undefined ? {} : { sessionId: target.sessionId }),
     }
     if (channel.deliver(event)) {
       playAlertSound(ctx, sound)
@@ -424,14 +434,22 @@ export function apply(ctx: Context, config: Config): void {
     if (!settings.notifyOnTurnEnd) return
     if (settings.topLevelOnly && isDelegated(session)) return
     const key = soundKeyOf(event.data.reason)
-    const values = turnEndValues(event.data.reason, event.data.turn)
-    notify(ctx, settings.sounds[key], renderNotice(settings.messages[key], values), session.id)
+    const values = { ...turnEndValues(event.data.reason, event.data.turn), session: sessionNameOf(ctx, session) }
+    notify(ctx, settings.sounds[key], renderNotice(settings.messages[key], values), {
+      key: `session:${session.id}:${key}`,
+      sessionId: session.id,
+    })
   })
 
   ctx.on('approval/request', (req: ApprovalRequestEvent, next) => {
     const settings = resolveSettings(settingsOf(config))
     if (settings.notifyOnApproval && !(settings.topLevelOnly && isDelegated(req.agent.session))) {
-      notify(ctx, settings.sounds.approval, renderNotice(settings.messages.approval, approvalValues(req)), req.agent.session.id)
+      const session = req.agent.session
+      const values = { ...approvalValues(req), session: sessionNameOf(ctx, session) }
+      notify(ctx, settings.sounds.approval, renderNotice(settings.messages.approval, values), {
+        key: `session:${session.id}:approval:${String(req.callId)}`,
+        sessionId: session.id,
+      })
     }
     return next()
   })
@@ -471,7 +489,7 @@ function installPreview(ctx: Context, config: Config): void {
     notify(ctx, isSoundName(request.sound) ? request.sound : DEFAULT_SOUNDS[request.op], {
       title: truncate(request.title),
       message: truncate(request.message),
-    })
+    }, { key: 'preview' })
   })
 }
 
@@ -485,4 +503,22 @@ function installPreview(ctx: Context, config: Config): void {
  */
 function isDelegated(session: Session): boolean {
   return (session.header.delegationDepth ?? 0) > 0
+}
+
+/** Read a Session's display title; fall back to its id before a title exists. */
+interface SessionTitleReader {
+  get(session: Session): { readonly title: string } | undefined
+}
+
+/**
+ * Resolve the name shown in banner templates for one Session. Reads the title
+ * at event time so a rename applies to the next notification without reload.
+ * @param ctx - plugin context carrying the optional sessionTitle service.
+ * @param session - Session whose current title is shown.
+ * @returns the latest accepted title, or the Session id while untitled.
+ */
+export function sessionNameOf(ctx: Context, session: Session): string {
+  const titles = ctx.get('sessionTitle') as SessionTitleReader | undefined
+  const title = titles?.get(session)?.title.trim()
+  return title !== undefined && title.length > 0 ? title : session.id
 }

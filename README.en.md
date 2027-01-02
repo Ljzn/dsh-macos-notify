@@ -14,13 +14,13 @@ This release targets DeepSeek Harness `0.3.0-rc.2`. Installation and profile sta
 
 | Operation | Event | Default sound | Default title | Default body | Settings |
 |---|---|---|---|---|---|
-| Turn completed | `session/event` → `turn/end` (`completed`) | Glass | `Task completed` | `The agent finished its turn.` | `sounds.completed`, `messages.completed` |
-| Turn blocked | `turn/end` (`blocked`) | Funk | `Task blocked` | `The agent could not proceed.` | `sounds.blocked`, `messages.blocked` |
-| Turn cancelled | `turn/end` (`aborted`) | Basso | `Task cancelled` | `The agent was cancelled.` | `sounds.aborted`, `messages.aborted` |
-| Turn failed | `turn/end` (`error`) | Basso | `Task failed` | `{error}` | `sounds.error`, `messages.error` |
-| Token limit reached | `turn/end` (`max-tokens`) | Funk | `Token limit reached` | `The agent hit the output token ceiling.` | `sounds.maxTokens`, `messages.maxTokens` |
-| Turn interrupted | `turn/end` (`interrupted`) | Basso | `Turn interrupted` | `The turn was interrupted.` | `sounds.interrupted`, `messages.interrupted` |
-| Permission requested | `approval/request` | Ping | `Permission requested` | `{tool} needs {reason}` | `sounds.approval`, `messages.approval` |
+| Turn completed | `session/event` → `turn/end` (`completed`) | Glass | `Task completed` | `{session}: The agent finished its turn.` | `sounds.completed`, `messages.completed` |
+| Turn blocked | `turn/end` (`blocked`) | Funk | `Task blocked` | `{session}: The agent could not proceed.` | `sounds.blocked`, `messages.blocked` |
+| Turn cancelled | `turn/end` (`aborted`) | Basso | `Task cancelled` | `{session}: The agent was cancelled.` | `sounds.aborted`, `messages.aborted` |
+| Turn failed | `turn/end` (`error`) | Basso | `Task failed` | `{session}: {error}` | `sounds.error`, `messages.error` |
+| Token limit reached | `turn/end` (`max-tokens`) | Funk | `Token limit reached` | `{session}: The agent hit the output token ceiling.` | `sounds.maxTokens`, `messages.maxTokens` |
+| Turn interrupted | `turn/end` (`interrupted`) | Basso | `Turn interrupted` | `{session}: The turn was interrupted.` | `sounds.interrupted`, `messages.interrupted` |
+| Permission requested | `approval/request` | Ping | `Permission requested` | `{session}: {tool} needs {reason}` | `sounds.approval`, `messages.approval` |
 
 A merge-extended turn-end reason this plugin does not know about falls through to the completed operation — its sound and its text.
 
@@ -32,6 +32,7 @@ A title or body may use the placeholders its operation exposes; anything else st
 
 | Operation | Placeholders | Meaning |
 |---|---|---|
+| Every operation | `{session}` | The Session's current title, or its Session id when untitled or the title service is absent. Test previews use a sample name. |
 | Every turn-end operation | `{turn}` | The closed turn's number. |
 | Turn cancelled | `{cause}` | Cancellation cause kind (`user`, …). |
 | Turn failed | `{error}` | The failure message. |
@@ -161,7 +162,9 @@ Because this plugin's configuration owns a page, the Host turns the automatic sc
 
 When a DSH page (Desktop or browser) is connected to the Host, the page shows the banner through the browser Notification API, so the banner belongs to DeepSeek Harness rather than Script Editor. Clicking it calls DSH's own Session navigation and opens the Session that produced the notification — both turn-end and approval banners carry their source Session; the **Test** button has no source Session, so its click only brings DSH forward. If a browser has not granted notification permission, the page requests it; DSH Desktop grants it automatically.
 
-Each notification is independent and carries no shared `tag`; the Host briefly queues consecutive notifications while the page moves between long-polls, so several notifications can remain in Notification Center at once instead of replacing one another. The page also requests `requireInteraction`, which keeps a notification visible until the user acts on it on systems that support the option. On macOS the banner duration is ultimately controlled by system notification settings: to keep banners on screen until dismissed, change the alert style for **DeepSeek Harness** from Banners to Alerts in **System Settings → Notifications**.
+Only the newest notification for one Session and operation type stays visible: a new banner with the same key replaces the older one (through both the browser `tag` and the client's tracking map). Different Sessions and different types can remain in Notification Center together. Approval notifications are keyed by each request's call id, so several pending approvals do not replace one another; settings test notifications share one `preview` key and keep only the newest one. The Host briefly queues consecutive notifications while the page moves between long-polls, and coalesces queued banners with the same key. The page also requests `requireInteraction`, which keeps a notification visible until the user acts on it on systems that support the option. On macOS the banner duration is ultimately controlled by system notification settings: to keep banners on screen until dismissed, change the alert style for **DeepSeek Harness** from Banners to Alerts in **System Settings → Notifications**.
+
+When a Session becomes the active Session, the DSH window regains focus, or the user clicks a notification to open that Session, the client closes every open notification for that Session. Notifications for other Sessions and settings preview banners stay open. Clicking a notification also clears the other notification types belonging to its source Session.
 
 Sound choices are unchanged: the Host plays a named macOS alert sound through `afplay`, `default` is played by the system banner, and `none` stays silent. If no DSH page is connected (for example, a Headless Host), the plugin falls back to the original `osascript display notification`; clicking such a fallback banner may still open Script Editor.
 
@@ -251,9 +254,9 @@ Work through this list; each step rules out one of the ways the two halves fail 
 ## Known limitations
 
 - **macOS only.** Mounting the plugin on another platform throws at load rather than silently dropping notifications, and there is no cross-platform fallback.
-- **Notifications are attributed to Script Editor.** `osascript` posts the banner as the scripting host, so macOS lists it under **Script Editor** in System Settings → Notifications. Allow that app there, or banners stay hidden while the script still exits successfully.
-- **Fire-and-forget delivery.** A failed banner is logged and dropped: no retry, no queue, and no in-app fallback when the system suppresses notifications.
-- **No throttling.** One banner per turn and per approval request; a long session produces one banner per turn, batched by nothing.
+- **Fallback notifications are attributed to Script Editor.** With a DSH page connected, banners belong to DeepSeek Harness; without one, the plugin falls back to `osascript`, which macOS lists under **Script Editor** in System Settings → Notifications. Allow that app there for fallback banners.
+- **Page-notification failures are dropped.** A failed banner is logged and dropped: no retry and no in-app fallback when the system suppresses notifications; notifications are only briefly queued while a page is connected.
+- **Coalesced by Session and type.** Only the newest banner per Session and operation type remains; approval requests are keyed per request, and different types and Sessions coexist. There is no cross-Session or cross-type throttle.
 - **Turn is the task unit.** The harness has no durable "task" record, so "task completed" means one agent turn closed.
 - **A banner field is capped at 160 characters.** A longer title or body — configured or substituted — is elided with `…`, because Notification Center clips it anyway.
 - **Staged text lives only in the open page.** Leaving the settings page with unsaved edits drops them; sounds and switches, which commit immediately, are unaffected.

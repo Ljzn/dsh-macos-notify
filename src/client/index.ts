@@ -44,7 +44,7 @@ export const SECTION_ID = 'notifications'
 export const SECTION_ORDER = 25
 
 /** Required services (cordis fiber inject). */
-export const inject = ['slots', 'locale', 'configForms']
+export const inject = ['slots', 'locale', 'configForms', 'uiSession']
 
 /**
  * Register the page's dictionary and its `settings.section` contribution.
@@ -58,16 +58,16 @@ export function apply(ctx: ClientContext): void {
   )
 
   // Placeholder samples a preview substitutes. Read at click time, so the
-  // samples follow the active locale; only the two free-text samples are
+  // samples follow the active locale; only the free-text samples are
   // locale-owned — the rest are code tokens the Host substitutes verbatim.
   const samples = (): PreviewSamples => ({
-    completed: { turn: '1' },
-    blocked: { turn: '1' },
-    aborted: { turn: '1', cause: 'user' },
-    error: { turn: '1', error: t('sampleError') },
-    maxTokens: { turn: '1' },
-    interrupted: { turn: '1' },
-    approval: { tool: 'shell', reason: t('sampleReason') },
+    completed: { session: t('sampleSession'), turn: '1' },
+    blocked: { session: t('sampleSession'), turn: '1' },
+    aborted: { session: t('sampleSession'), turn: '1', cause: 'user' },
+    error: { session: t('sampleSession'), turn: '1', error: t('sampleError') },
+    maxTokens: { session: t('sampleSession'), turn: '1' },
+    interrupted: { session: t('sampleSession'), turn: '1' },
+    approval: { session: t('sampleSession'), tool: 'shell', reason: t('sampleReason') },
   })
 
   const controller = new NotificationsController(

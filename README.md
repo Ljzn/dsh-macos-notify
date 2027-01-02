@@ -14,13 +14,13 @@
 
 | 操作 | 事件 | 默认提示音 | 默认标题 | 默认内容 | 设置项 |
 |---|---|---|---|---|---|
-| 轮次完成 | `session/event` → `turn/end`（`completed`） | Glass | `Task completed` | `The agent finished its turn.` | `sounds.completed`、`messages.completed` |
-| 轮次受阻 | `turn/end`（`blocked`） | Funk | `Task blocked` | `The agent could not proceed.` | `sounds.blocked`、`messages.blocked` |
-| 轮次取消 | `turn/end`（`aborted`） | Basso | `Task cancelled` | `The agent was cancelled.` | `sounds.aborted`、`messages.aborted` |
-| 轮次失败 | `turn/end`（`error`） | Basso | `Task failed` | `{error}` | `sounds.error`、`messages.error` |
-| 达到 token 上限 | `turn/end`（`max-tokens`） | Funk | `Token limit reached` | `The agent hit the output token ceiling.` | `sounds.maxTokens`、`messages.maxTokens` |
-| 轮次中断 | `turn/end`（`interrupted`） | Basso | `Turn interrupted` | `The turn was interrupted.` | `sounds.interrupted`、`messages.interrupted` |
-| 权限请求 | `approval/request` | Ping | `Permission requested` | `{tool} needs {reason}` | `sounds.approval`、`messages.approval` |
+| 轮次完成 | `session/event` → `turn/end`（`completed`） | Glass | `Task completed` | `{session}: The agent finished its turn.` | `sounds.completed`、`messages.completed` |
+| 轮次受阻 | `turn/end`（`blocked`） | Funk | `Task blocked` | `{session}: The agent could not proceed.` | `sounds.blocked`、`messages.blocked` |
+| 轮次取消 | `turn/end`（`aborted`） | Basso | `Task cancelled` | `{session}: The agent was cancelled.` | `sounds.aborted`、`messages.aborted` |
+| 轮次失败 | `turn/end`（`error`） | Basso | `Task failed` | `{session}: {error}` | `sounds.error`、`messages.error` |
+| 达到 token 上限 | `turn/end`（`max-tokens`） | Funk | `Token limit reached` | `{session}: The agent hit the output token ceiling.` | `sounds.maxTokens`、`messages.maxTokens` |
+| 轮次中断 | `turn/end`（`interrupted`） | Basso | `Turn interrupted` | `{session}: The turn was interrupted.` | `sounds.interrupted`、`messages.interrupted` |
+| 权限请求 | `approval/request` | Ping | `Permission requested` | `{session}: {tool} needs {reason}` | `sounds.approval`、`messages.approval` |
 
 本插件不认识的、由其他插件合并扩展出来的轮次结束原因，会退化为“轮次完成”这一项——沿用它的提示音与文本。
 
@@ -32,6 +32,7 @@
 
 | 操作 | 变量 | 含义 |
 |---|---|---|
+| 所有操作 | `{session}` | 会话当前标题；尚未生成标题或未挂载标题服务时使用会话 ID。设置页测试预览使用示例名称。 |
 | 所有轮次结束操作 | `{turn}` | 已关闭轮次的编号。 |
 | 轮次取消 | `{cause}` | 取消原因类型（`user` 等）。 |
 | 轮次失败 | `{error}` | 失败信息。 |
@@ -162,7 +163,9 @@ DSH 0.2.1 取消了独立的设置文档：设置页现在直接编辑 profile �
 
 当 DSH 页面（桌面版或浏览器）与 Host 保持连接时，横幅由页面通过浏览器 Notification API 显示，归属为 DeepSeek Harness 而不是脚本编辑器。点击横幅会调用 DSH 自己的会话导航，直接切回发出该通知的会话——轮次结束和权限请求都携带来源会话；**测试** 按钮没有来源会话，点击只会唤起 DSH。如果浏览器尚未授权通知，页面会请求权限；在 DSH 桌面版中该权限已由应用授予。
 
-每条通知彼此独立、不共享 `tag`，Host 会在页面两次轮询之间短暂排队连续的通知，因此多条通知可以同时留在通知中心，不会被后一条覆盖。通知还会请求 `requireInteraction`，在支持该选项的系统上保持显示，直到用户点击或关闭。macOS 上横幅的停留时间最终由系统通知设置控制：如果希望横幅一直停留在屏幕上直到手动关闭，请在 **系统设置 → 通知 → DeepSeek Harness** 中把提醒样式从「横幅」改为「提醒」。
+同一会话的同一操作类型在同一时间只保留最新一条通知：相同 key 的新通知会替换旧通知（浏览器 `tag` 和客户端记录同时生效）。不同会话、不同类型仍可同时留在通知中心；权限请求按每次请求的调用 ID 区分，因此多个待审批请求不会互相覆盖；设置页测试通知统一使用 `preview` key，只保留最新一条。Host 会在页面两次轮询之间短暂排队连续的通知，队列中相同 key 的旧通知也只保留最新一条。通知还会请求 `requireInteraction`，在支持该选项的系统上保持显示，直到用户点击或关闭。macOS 上横幅的停留时间最终由系统通知设置控制：如果希望横幅一直停留在屏幕上直到手动关闭，请在 **系统设置 → 通知 → DeepSeek Harness** 中把提醒样式从「横幅」改为「提醒」。
+
+当某个会话成为当前激活会话、DSH 窗口重新获得焦点，或者用户点击通知打开该会话时，客户端会主动关闭该会话尚未关闭的全部通知；其他会话的通知以及设置页测试通知不受影响。点击通知打开来源会话后，同一会话的其他类型通知也会一并清除。
 
 此时提示音的选择逻辑不变：具体的系统提示音由 Host 通过 `afplay` 播放，`default` 由系统横幅播放，`none` 保持静音。如果当前没有任何 DSH 页面连接（例如只运行 Headless Host），插件会回退到原来的 `osascript display notification`；在那种情况下，点击横幅仍然可能打开 Script Editor。
 
@@ -252,9 +255,9 @@ pnpm run check     # typecheck + test + smoke
 ## 已知限制
 
 - **仅支持 macOS。** 在其他平台挂载会在加载时抛错，而不是静默丢弃通知；也没有跨平台回退方案。
-- **通知的归属方是“脚本编辑器”。** `osascript` 以脚本宿主身份投递横幅，因此 macOS 在“系统设置 → 通知”里把它列在 **脚本编辑器** 下。需要在那里允许该应用，否则横幅会被隐藏，而脚本仍然正常退出。
-- **即发即弃。** 失败的横幅只记日志并丢弃：没有重试、没有队列，系统抑制通知时也没有应用内兜底。
-- **没有节流。** 每个轮次、每次审批请求各一条横幅；长会话就是每轮一条，没有任何合并。
+- **兜底通知的归属方是“脚本编辑器”。** 有 DSH 页面时横幅归属于 DeepSeek Harness；没有页面连接时回退到 `osascript`，macOS 会在“系统设置 → 通知”里把它列在 **脚本编辑器** 下，需要在那里允许该应用。
+- **页面通知失败即丢弃。** 发送失败只记日志并丢弃：没有重试，系统抑制通知时也没有应用内兜底；有页面连接时仅短暂排队待投递的横幅。
+- **按会话与类型合并。** 同一会话的同类型通知只保留最新一条；权限请求按每次请求区分；不同类型和不同会话仍各自保留。没有跨会话或跨类型的节流。
 - **轮次即任务单位。** harness 没有持久的“任务”记录，因此“任务完成”指的是一个 agent 轮次关闭。
 - **标题与内容各限 160 个字符。** 超出（无论是配置的还是代入后的）都会以 `…` 截断，因为通知中心本来就会裁剪。
 - **暂存的文本只存在于当前页面。** 带着未保存的修改离开设置页就会丢弃它们；提示音与开关是立即提交的，不受影响。

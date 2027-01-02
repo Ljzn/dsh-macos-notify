@@ -25,7 +25,7 @@ export type NotifyLocaleKey =
   | 'soundNone' | 'soundDefault'
   | 'messageTitle' | 'messageBody' | 'placeholders'
   | 'overridden' | 'reset' | 'test' | 'testing' | 'save' | 'discard' | 'unsaved'
-  | 'sampleError' | 'sampleReason'
+  | 'sampleError' | 'sampleReason' | 'sampleSession'
   | 'saving' | 'failed' | 'readOnly'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -80,6 +80,7 @@ export const en: Record<NotifyLocaleKey, string> = {
   unsaved: 'Unsaved changes',
   sampleError: 'Something went wrong.',
   sampleReason: 'run a command',
+  sampleSession: 'My session',
   saving: 'Saving…',
   failed: 'The deployment did not accept this change.',
   readOnly: 'This deployment stores settings read-only.',
@@ -119,6 +120,7 @@ export const zh: Record<NotifyLocaleKey, string> = {
   unsaved: '有未保存的修改',
   sampleError: '出了点问题。',
   sampleReason: '运行一条命令',
+  sampleSession: '我的会话',
   saving: '保存中…',
   failed: '本部署没有接受这次修改。',
   readOnly: '本部署的设置为只读。',

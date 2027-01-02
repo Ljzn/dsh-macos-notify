@@ -15,13 +15,13 @@ import {
 
 /** Deterministic placeholder samples a preview substitutes. */
 const SAMPLES: PreviewSamples = {
-  completed: { turn: '1' },
-  blocked: { turn: '1' },
-  aborted: { turn: '1', cause: 'user' },
-  error: { turn: '1', error: 'boom!' },
-  maxTokens: { turn: '1' },
-  interrupted: { turn: '1' },
-  approval: { tool: 'shell', reason: 'run a command' },
+  completed: { session: 'My session', turn: '1' },
+  blocked: { session: 'My session', turn: '1' },
+  aborted: { session: 'My session', turn: '1', cause: 'user' },
+  error: { session: 'My session', turn: '1', error: 'boom!' },
+  maxTokens: { session: 'My session', turn: '1' },
+  interrupted: { session: 'My session', turn: '1' },
+  approval: { session: 'My session', tool: 'shell', reason: 'run a command' },
 }
 
 /** One recorded path operation. */
@@ -267,7 +267,7 @@ describe('macos-notify notifications page controller', () => {
       nonce: expect.any(Number),
       sound: DEFAULT_SOUNDS.approval,
       title: DEFAULT_MESSAGES.approval.title,
-      message: 'shell needs run a command',
+      message: 'My session: shell needs run a command',
     })
     expect(previewPayload(scope)['nonce']).toBeGreaterThan(0)
     expect(scope.writes.slice(-1)).toEqual([{ op: 'unset', path: ['preview'] }])

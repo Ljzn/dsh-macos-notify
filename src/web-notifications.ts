@@ -18,7 +18,7 @@ export const NOTIFICATION_BRIDGE_PATH = '/__dsh-macos-notify/next'
 
 /** One banner offered to a connected DSH page. */
 export interface WebNotice {
-  /** Monotonic id; also the browser notification tag. */
+  /** Monotonic id for diagnostics. */
   readonly id: number
   /** Banner title. */
   readonly title: string
@@ -26,6 +26,8 @@ export interface WebNotice {
   readonly message: string
   /** Sound the banner operation asks for. */
   readonly sound: SoundName
+  /** Stable replacement key; same Session + type replaces the older banner. */
+  readonly key: string
   /** Session to open when the banner is clicked; absent for a settings preview. */
   readonly sessionId?: string
 }
@@ -94,6 +96,8 @@ export class WebNotificationChannel {
       return true
     }
     if (this.lastSeen !== 0 && Date.now() - this.lastSeen <= ACTIVE_MS) {
+      const duplicate = this.queue.findIndex(item => item.key === notice.key)
+      if (duplicate !== -1) this.queue.splice(duplicate, 1)
       this.queue.push(notice)
       if (this.queue.length > MAX_QUEUED) this.queue.shift()
       return true

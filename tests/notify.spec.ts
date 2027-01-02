@@ -88,6 +88,19 @@ class RecordingSettings extends Service {
   }
 }
 
+/** A `ctx.sessionTitle` stand-in with a stable title, or the Session id when cleared. */
+class RecordingSessionTitle extends Service {
+  static title: string | undefined = 'Demo session'
+
+  constructor(ctx: Context) {
+    super(ctx, 'sessionTitle')
+  }
+
+  get(_session: Session) {
+    return RecordingSessionTitle.title === undefined ? undefined : { title: RecordingSessionTitle.title }
+  }
+}
+
 /** The recorded osascript script of the latest banner, if any. */
 function lastScript(): string | undefined {
   return RecordingSubprocess.specs.at(-1)?.argv[2]
@@ -156,6 +169,7 @@ async function createContext(input: Notify.ConfigInput = {}): Promise<Context> {
   await ctx.plugin(RecordingSubprocess)
   await mountSessionServices(ctx)
   await ctx.plugin(RecordingSettings)
+  await ctx.plugin(RecordingSessionTitle)
   current = configOf(input)
   return ctx
 }
@@ -184,6 +198,7 @@ function firePreview(ctx: Context, request: Partial<Notify.PreviewRequest>): voi
 beforeEach(() => {
   RecordingSubprocess.specs.length = 0
   RecordingWebServer.route = undefined
+  RecordingSessionTitle.title = 'Demo session'
   RecordingSettings.reset()
 })
 
@@ -258,10 +273,10 @@ describe('macos-notify template rendering', () => {
   })
 
   it('documents the placeholders each operation exposes', () => {
-    expect(Notify.PLACEHOLDERS.approval).toEqual(['tool', 'reason'])
-    expect(Notify.PLACEHOLDERS.error).toEqual(['turn', 'error'])
-    expect(Notify.PLACEHOLDERS.aborted).toEqual(['turn', 'cause'])
-    expect(Notify.PLACEHOLDERS.completed).toEqual(['turn'])
+    expect(Notify.PLACEHOLDERS.approval).toEqual(['session', 'tool', 'reason'])
+    expect(Notify.PLACEHOLDERS.error).toEqual(['session', 'turn', 'error'])
+    expect(Notify.PLACEHOLDERS.aborted).toEqual(['session', 'turn', 'cause'])
+    expect(Notify.PLACEHOLDERS.completed).toEqual(['session', 'turn'])
   })
 })
 
@@ -300,10 +315,28 @@ describe('macos-notify turn-end banners', () => {
     expect(spec.argv[0]).toBe('/usr/bin/osascript')
     expect(spec.argv[1]).toBe('-e')
     expect(spec.argv[2]).toBe(
-      'display notification "The agent finished its turn." with title "Task completed" sound name "Glass"',
+      'display notification "Demo session: The agent finished its turn." with title "Task completed" sound name "Glass"',
     )
     expect(spec.stdio).toEqual({ stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' })
     expect(spec.graceMs).toBe(5_000)
+  })
+
+  it('uses the current Session title and falls back to the Session id when untitled', async () => {
+    const ctx = await setup()
+    const session = await createSession(ctx, 'titled')
+    RecordingSessionTitle.title = 'Alpha'
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    expect(lastScript()).toContain('"Alpha: The agent finished its turn."')
+
+    RecordingSessionTitle.title = 'Beta'
+    session.append('turn/start', { turn: 2 })
+    session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+    expect(lastScript()).toContain('"Beta: The agent finished its turn."')
+
+    RecordingSessionTitle.title = undefined
+    session.append('turn/start', { turn: 3 })
+    session.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
+    expect(lastScript()).toContain('"titled: The agent finished its turn."')
   })
 
   const reasonCases: ReadonlyArray<readonly [reason: TurnEndReason, key: SoundKey]> = [
@@ -321,8 +354,8 @@ describe('macos-notify turn-end banners', () => {
     session.append('turn/end', { turn: 1, reason })
 
     const values = reason.kind === 'error'
-      ? { turn: '1', error: 'boom' }
-      : reason.kind === 'aborted' ? { turn: '1', cause: 'user' } : { turn: '1' }
+      ? { session: 'Demo session', turn: '1', error: 'boom' }
+      : reason.kind === 'aborted' ? { session: 'Demo session', turn: '1', cause: 'user' } : { session: 'Demo session', turn: '1' }
     expect(lastScript()).toBe(notificationScript(
       Notify.renderNotice(DEFAULT_MESSAGES[key], values),
       DEFAULT_SOUNDS[key],
@@ -385,7 +418,7 @@ describe('macos-notify turn-end banners', () => {
     session.append('turn/end', { turn: 1, reason: { kind: 'future' } as unknown as TurnEndReason })
 
     expect(lastScript()).toBe(
-      'display notification "The agent finished its turn." with title "Task completed" sound name "Glass"',
+      'display notification "Demo session: The agent finished its turn." with title "Task completed" sound name "Glass"',
     )
   })
 
@@ -398,7 +431,7 @@ describe('macos-notify turn-end banners', () => {
     })
 
     expect(lastScript()).toContain('with title "Task failed"')
-    expect(lastScript()).toMatch(/"x{159}…"/)
+    expect(lastScript()).toContain(`Demo session: ${'x'.repeat(145)}…`)
   })
 
   it('silences an operation configured as none', async () => {
@@ -456,7 +489,7 @@ describe('macos-notify approval banners', () => {
     expect(outcome).toBe('unavailable')
     expect(RecordingSubprocess.specs).toHaveLength(1)
     expect(lastScript()).toBe(
-      'display notification "fs/write needs write to /tmp/out" with title "Permission requested" sound name "Ping"',
+      'display notification "Demo session: fs/write needs write to /tmp/out" with title "Permission requested" sound name "Ping"',
     )
   })
 
@@ -467,7 +500,7 @@ describe('macos-notify approval banners', () => {
 
     await ctx.approval.request({ agent: agentOf(session), toolName: 'shell' })
 
-    expect(lastScript()).toContain('"shell needs approval"')
+    expect(lastScript()).toContain('"Demo session: shell needs approval"')
   })
 
   it('renders a configured approval template from the tool and reason', async () => {
@@ -594,11 +627,68 @@ describe('macos-notify clickable web banners', () => {
       const payload = await (await pending).json() as { event: Notify.WebNotice }
       expect(payload.event).toMatchObject({
         title: 'Task completed',
-        message: 'The agent finished its turn.',
+        message: 'Demo session: The agent finished its turn.',
         sound: 'none',
+        key: 'session:click-target:completed',
         sessionId: 'click-target',
       })
       expect(RecordingSubprocess.specs).toHaveLength(0)
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve, reject) => { server.close(error => error ? reject(error) : resolve()) })
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps one key per Session and type, while separating approval requests', async () => {
+    const ctx = await createContext({ sounds: { completed: 'none', approval: 'none' } })
+    await ctx.plugin(RecordingWebServer)
+    await mountConfig(ctx, current)
+    const route = RecordingWebServer.route!
+    const seenWaiters: Array<() => void> = []
+    const server = createServer((req, res) => {
+      seenWaiters.shift()?.()
+      void route.handler(req, res)
+    })
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+    const nextEvent = async (trigger: () => void | Promise<void>): Promise<Notify.WebNotice> => {
+      let markSeen: () => void = () => {}
+      const seen = new Promise<void>((resolve) => { markSeen = resolve })
+      seenWaiters.push(markSeen)
+      const pending = fetch(base + Notify.NOTIFICATION_BRIDGE_PATH)
+      await seen
+      await trigger()
+      const payload = await (await pending).json() as { event: Notify.WebNotice }
+      return payload.event
+    }
+    try {
+      const session = await createSession(ctx, 'keys')
+      const first = await nextEvent(() => {
+        session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      })
+      const second = await nextEvent(() => {
+        session.append('turn/start', { turn: 2 })
+        session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+      })
+      expect(first.key).toBe('session:keys:completed')
+      expect(second.key).toBe(first.key)
+
+      session.append('turn/start', { turn: 3 })
+      const approvalA = await nextEvent(async () => {
+        await ctx.approval.request({
+          agent: agentOf(session), toolName: 'shell', callId: ToolCallId('call-a'), reason: 'first',
+        })
+      })
+      const approvalB = await nextEvent(async () => {
+        await ctx.approval.request({
+          agent: agentOf(session), toolName: 'fs/write', callId: ToolCallId('call-b'), reason: 'second',
+        })
+      })
+      expect(approvalA.key).toBe('session:keys:approval:call-a')
+      expect(approvalB.key).toBe('session:keys:approval:call-b')
+      expect(approvalA.message).toBe('Demo session: shell needs first')
+      expect(approvalB.message).toBe('Demo session: fs/write needs second')
     } finally {
       server.closeAllConnections()
       await new Promise<void>((resolve, reject) => { server.close(error => error ? reject(error) : resolve()) })

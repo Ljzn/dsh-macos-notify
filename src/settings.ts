@@ -81,13 +81,13 @@ export interface ResolvedMessage {
 
 /** Banner text every operation shows until the user writes another. */
 export const DEFAULT_MESSAGES: Readonly<Record<SoundKey, ResolvedMessage>> = Object.freeze({
-  completed: Object.freeze({ title: 'Task completed', message: 'The agent finished its turn.' }),
-  blocked: Object.freeze({ title: 'Task blocked', message: 'The agent could not proceed.' }),
-  aborted: Object.freeze({ title: 'Task cancelled', message: 'The agent was cancelled.' }),
-  error: Object.freeze({ title: 'Task failed', message: '{error}' }),
-  maxTokens: Object.freeze({ title: 'Token limit reached', message: 'The agent hit the output token ceiling.' }),
-  interrupted: Object.freeze({ title: 'Turn interrupted', message: 'The turn was interrupted.' }),
-  approval: Object.freeze({ title: 'Permission requested', message: '{tool} needs {reason}' }),
+  completed: Object.freeze({ title: 'Task completed', message: '{session}: The agent finished its turn.' }),
+  blocked: Object.freeze({ title: 'Task blocked', message: '{session}: The agent could not proceed.' }),
+  aborted: Object.freeze({ title: 'Task cancelled', message: '{session}: The agent was cancelled.' }),
+  error: Object.freeze({ title: 'Task failed', message: '{session}: {error}' }),
+  maxTokens: Object.freeze({ title: 'Token limit reached', message: '{session}: The agent hit the output token ceiling.' }),
+  interrupted: Object.freeze({ title: 'Turn interrupted', message: '{session}: The turn was interrupted.' }),
+  approval: Object.freeze({ title: 'Permission requested', message: '{session}: {tool} needs {reason}' }),
 })
 
 /**
@@ -95,13 +95,13 @@ export const DEFAULT_MESSAGES: Readonly<Record<SoundKey, ResolvedMessage>> = Obj
  * whenever that operation fires; a template may also use none of them.
  */
 export const PLACEHOLDERS: Readonly<Record<SoundKey, readonly string[]>> = Object.freeze({
-  completed: Object.freeze(['turn']),
-  blocked: Object.freeze(['turn']),
-  aborted: Object.freeze(['turn', 'cause']),
-  error: Object.freeze(['turn', 'error']),
-  maxTokens: Object.freeze(['turn']),
-  interrupted: Object.freeze(['turn']),
-  approval: Object.freeze(['tool', 'reason']),
+  completed: Object.freeze(['session', 'turn']),
+  blocked: Object.freeze(['session', 'turn']),
+  aborted: Object.freeze(['session', 'turn', 'cause']),
+  error: Object.freeze(['session', 'turn', 'error']),
+  maxTokens: Object.freeze(['session', 'turn']),
+  interrupted: Object.freeze(['session', 'turn']),
+  approval: Object.freeze(['session', 'tool', 'reason']),
 })
 
 /**
